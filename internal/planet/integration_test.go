@@ -5,18 +5,12 @@ package planet
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
-	"net/url"
-	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 )
-
-const defaultIntegrationServer = "http://localhost:8080/api/v1"
 
 func TestValidRequestsReachHandlers(t *testing.T) {
 	client := integrationClient(t)
@@ -138,60 +132,68 @@ func TestNotFoundResponses(t *testing.T) {
 }
 
 func TestInvalidRequestsReturnSchemaError(t *testing.T) {
-	baseURL := integrationServerURL(t)
+	client := integrationClient(t)
 	ctx := context.Background()
 
 	tests := []struct {
-		name   string
-		method string
-		path   string
-		body   string
+		name string
+		call func(context.Context, *ClientWithResponses) (int, []byte, error)
 	}{
 		{
-			name:   "invalid list query",
-			method: http.MethodGet,
-			path:   "/planets?limit=0",
+			name: "invalid list query",
+			call: func(ctx context.Context, client *ClientWithResponses) (int, []byte, error) {
+				limit := 0
+				response, err := client.ListPlanetsWithResponse(ctx, &ListPlanetsParams{Limit: &limit})
+				if err != nil {
+					return 0, nil, err
+				}
+				return response.StatusCode(), response.Body, nil
+			},
 		},
 		{
-			name:   "missing required create property",
-			method: http.MethodPost,
-			path:   "/planets",
-			body:   `{"diameter":1}`,
+			name: "missing required create property",
+			call: func(ctx context.Context, client *ClientWithResponses) (int, []byte, error) {
+				response, err := client.CreatePlanetWithBodyWithResponse(ctx, "application/json", strings.NewReader(`{"diameter":1}`))
+				if err != nil {
+					return 0, nil, err
+				}
+				return response.StatusCode(), response.Body, nil
+			},
 		},
 		{
-			name:   "invalid planet ID",
-			method: http.MethodGet,
-			path:   "/planets/not-a-uuid",
+			name: "invalid planet ID",
+			call: func(ctx context.Context, client *ClientWithResponses) (int, []byte, error) {
+				id := PlanetId(uuid.MustParse("018f0000-0000-4000-8000-000000000001"))
+				response, err := client.GetPlanetWithResponse(ctx, id)
+				if err != nil {
+					return 0, nil, err
+				}
+				return response.StatusCode(), response.Body, nil
+			},
 		},
 		{
-			name:   "invalid create property type",
-			method: http.MethodPost,
-			path:   "/planets",
-			body:   `{"diameter":"not-an-integer","distanceFromSun":123}`,
+			name: "invalid create property type",
+			call: func(ctx context.Context, client *ClientWithResponses) (int, []byte, error) {
+				body := `{"diameter":"not-an-integer","distanceFromSun":123}`
+				response, err := client.CreatePlanetWithBodyWithResponse(ctx, "application/json", strings.NewReader(body))
+				if err != nil {
+					return 0, nil, err
+				}
+				return response.StatusCode(), response.Body, nil
+			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			request, err := http.NewRequestWithContext(ctx, tt.method, baseURL+tt.path, strings.NewReader(tt.body))
+			status, body, err := tt.call(ctx, client)
 			if err != nil {
-				t.Fatalf("create request: %v", err)
+				t.Fatalf("request failed: %v", err)
 			}
-			if tt.body != "" {
-				request.Header.Set("Content-Type", "application/json")
+			if status != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d", status, http.StatusBadRequest)
 			}
-
-			response, err := (&http.Client{Timeout: 10 * time.Second}).Do(request)
-			if err != nil {
-				t.Fatalf("send request: %v", err)
-			}
-			defer response.Body.Close()
-
-			if response.StatusCode != http.StatusBadRequest {
-				t.Fatalf("status = %d, want %d", response.StatusCode, http.StatusBadRequest)
-			}
-
 			var apiError Error
-			if err := json.NewDecoder(response.Body).Decode(&apiError); err != nil {
+			if err := json.Unmarshal(body, &apiError); err != nil {
 				t.Fatalf("decode documented error response: %v", err)
 			}
 			if apiError.Code != "SCHEMA_ERROR" {
@@ -232,24 +234,9 @@ func assertNotFoundError(t *testing.T, got Error) {
 
 func integrationClient(t *testing.T) *ClientWithResponses {
 	t.Helper()
-	client, err := NewClientWithResponses(integrationServerURL(t), WithHTTPClient(&http.Client{
-		Timeout: 2 * time.Second,
-	}))
+	client, err := NewPlanetManagement()
 	if err != nil {
 		t.Fatalf("create API client: %v", err)
 	}
 	return client
-}
-
-func integrationServerURL(t *testing.T) string {
-	t.Helper()
-	server := os.Getenv("PLANET_API_URL")
-	if server == "" {
-		server = defaultIntegrationServer
-	}
-	parsed, err := url.Parse(server)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		t.Fatalf("PLANET_API_URL must be an absolute HTTP(S) URL, got %q", server)
-	}
-	return strings.TrimRight(fmt.Sprintf("%s://%s%s", parsed.Scheme, parsed.Host, parsed.EscapedPath()), "/")
 }

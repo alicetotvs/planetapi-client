@@ -1,6 +1,14 @@
 # planetapi-client
 **planetapi-client** is a generated client library for the Planet API.
 
+## Unit tests
+
+Run the unit tests without starting the API server:
+
+```sh
+make test
+```
+
 ## Integration tests
 
 The integration tests exercise the running Planet API. They cover the server's
