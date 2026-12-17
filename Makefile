@@ -1,0 +1,3 @@
+.PHONY: integration-test
+integration-test:
+	go test -count=1 -tags=integration ./...
