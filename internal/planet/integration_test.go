@@ -5,6 +5,7 @@ package planet
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -18,7 +19,7 @@ func TestValidRequestsReachHandlers(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("list planets", func(t *testing.T) {
-		response, err := client.ListPlanetsWithResponse(ctx, &ListPlanetsParams{})
+		response, err := client.ListPlanets(ctx, &ListPlanetsParams{})
 		if err != nil {
 			t.Fatalf("list planets: %v", err)
 		}
@@ -35,7 +36,7 @@ func TestValidRequestsReachHandlers(t *testing.T) {
 	})
 
 	t.Run("create planet", func(t *testing.T) {
-		response, err := client.CreatePlanetWithResponse(ctx, PlanetWrite{
+		response, err := client.CreatePlanet(ctx, PlanetWrite{
 			Diameter:        1,
 			DistanceFromSun: 0,
 		})
@@ -54,7 +55,7 @@ func TestValidRequestsReachHandlers(t *testing.T) {
 	})
 
 	t.Run("get planet", func(t *testing.T) {
-		response, err := client.GetPlanetWithResponse(ctx, id)
+		response, err := client.GetPlanet(ctx, id)
 		if err != nil {
 			t.Fatalf("get planet: %v", err)
 		}
@@ -65,7 +66,7 @@ func TestValidRequestsReachHandlers(t *testing.T) {
 	})
 
 	t.Run("replace planet", func(t *testing.T) {
-		response, err := client.ReplacePlanetWithResponse(ctx, id, PlanetWrite{
+		response, err := client.ReplacePlanet(ctx, id, PlanetWrite{
 			Diameter:        1,
 			DistanceFromSun: 0,
 		})
@@ -79,7 +80,7 @@ func TestValidRequestsReachHandlers(t *testing.T) {
 	})
 
 	t.Run("delete planet", func(t *testing.T) {
-		response, err := client.DeletePlanetWithResponse(ctx, id)
+		response, err := client.DeletePlanet(ctx, id)
 		if err != nil {
 			t.Fatalf("delete planet: %v", err)
 		}
@@ -95,7 +96,7 @@ func TestNotFoundResponses(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("get planet", func(t *testing.T) {
-		response, err := client.GetPlanetWithResponse(ctx, id)
+		response, err := client.GetPlanet(ctx, id)
 		if err != nil {
 			t.Fatalf("get planet: %v", err)
 		}
@@ -106,7 +107,7 @@ func TestNotFoundResponses(t *testing.T) {
 	})
 
 	t.Run("replace planet", func(t *testing.T) {
-		response, err := client.ReplacePlanetWithResponse(ctx, id, PlanetWrite{
+		response, err := client.ReplacePlanet(ctx, id, PlanetWrite{
 			Diameter:        1,
 			DistanceFromSun: 0,
 		})
@@ -120,7 +121,7 @@ func TestNotFoundResponses(t *testing.T) {
 	})
 
 	t.Run("delete planet", func(t *testing.T) {
-		response, err := client.DeletePlanetWithResponse(ctx, id)
+		response, err := client.DeletePlanet(ctx, id)
 		if err != nil {
 			t.Fatalf("delete planet: %v", err)
 		}
@@ -137,13 +138,13 @@ func TestInvalidRequestsReturnSchemaError(t *testing.T) {
 
 	tests := []struct {
 		name string
-		call func(context.Context, *ClientWithResponses) (int, []byte, error)
+		call func(context.Context, *typedClient) (int, []byte, error)
 	}{
 		{
 			name: "invalid list query",
-			call: func(ctx context.Context, client *ClientWithResponses) (int, []byte, error) {
+			call: func(ctx context.Context, client *typedClient) (int, []byte, error) {
 				limit := 0
-				response, err := client.ListPlanetsWithResponse(ctx, &ListPlanetsParams{Limit: &limit})
+				response, err := client.ListPlanets(ctx, &ListPlanetsParams{Limit: &limit})
 				if err != nil {
 					return 0, nil, err
 				}
@@ -152,19 +153,16 @@ func TestInvalidRequestsReturnSchemaError(t *testing.T) {
 		},
 		{
 			name: "missing required create property",
-			call: func(ctx context.Context, client *ClientWithResponses) (int, []byte, error) {
-				response, err := client.CreatePlanetWithBodyWithResponse(ctx, "application/json", strings.NewReader(`{"diameter":1}`))
-				if err != nil {
-					return 0, nil, err
-				}
-				return response.StatusCode(), response.Body, nil
+			call: func(ctx context.Context, client *typedClient) (int, []byte, error) {
+				body := `{"diameter":1}`
+				return doRequestWithBody(ctx, client, body)
 			},
 		},
 		{
 			name: "invalid planet ID",
-			call: func(ctx context.Context, client *ClientWithResponses) (int, []byte, error) {
+			call: func(ctx context.Context, client *typedClient) (int, []byte, error) {
 				id := PlanetId(uuid.MustParse("018f0000-0000-4000-8000-000000000001"))
-				response, err := client.GetPlanetWithResponse(ctx, id)
+				response, err := client.GetPlanet(ctx, id)
 				if err != nil {
 					return 0, nil, err
 				}
@@ -173,13 +171,9 @@ func TestInvalidRequestsReturnSchemaError(t *testing.T) {
 		},
 		{
 			name: "invalid create property type",
-			call: func(ctx context.Context, client *ClientWithResponses) (int, []byte, error) {
+			call: func(ctx context.Context, client *typedClient) (int, []byte, error) {
 				body := `{"diameter":"not-an-integer","distanceFromSun":123}`
-				response, err := client.CreatePlanetWithBodyWithResponse(ctx, "application/json", strings.NewReader(body))
-				if err != nil {
-					return 0, nil, err
-				}
-				return response.StatusCode(), response.Body, nil
+				return doRequestWithBody(ctx, client, body)
 			},
 		},
 	}
@@ -204,6 +198,23 @@ func TestInvalidRequestsReturnSchemaError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func doRequestWithBody(ctx context.Context, client *typedClient, body string) (int, []byte, error) {
+	request, err := newCreatePlanetRequestWithBody(client.Server, "application/json", strings.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	response, err := client.Client.Do(request.WithContext(ctx))
+	if err != nil {
+		return 0, nil, err
+	}
+	defer response.Body.Close()
+	responseBody, err := io.ReadAll(response.Body)
+	if err != nil {
+		return 0, nil, err
+	}
+	return response.StatusCode, responseBody, nil
 }
 
 func assertDefaultPlanet(t *testing.T, got Planet) {
@@ -232,9 +243,9 @@ func assertNotFoundError(t *testing.T, got Error) {
 	}
 }
 
-func integrationClient(t *testing.T) *ClientWithResponses {
+func integrationClient(t *testing.T) *typedClient {
 	t.Helper()
-	client, err := NewPlanetManagement()
+	client, err := newPlanetManagement()
 	if err != nil {
 		t.Fatalf("create API client: %v", err)
 	}
