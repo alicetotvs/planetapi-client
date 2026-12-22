@@ -11,9 +11,9 @@ import (
 
 const defaultPlanetManagementServerURL = "http://localhost:8080/api/v1"
 
-// NewPlanetManagement creates a Planet API client using PLANET_API_URL or the
+// newPlanetManagement creates a Planet API client using PLANET_API_URL or the
 // local development server. Options can override the default URL and HTTP client.
-func NewPlanetManagement(opts ...ClientOption) (*ClientWithResponses, error) {
+func newPlanetManagement(opts ...ClientOption) (*typedClient, error) {
 	server, err := planetManagementServerURL()
 	if err != nil {
 		return nil, err
@@ -21,7 +21,7 @@ func NewPlanetManagement(opts ...ClientOption) (*ClientWithResponses, error) {
 	defaultOpts := []ClientOption{
 		WithHTTPClient(&http.Client{Timeout: 1 * time.Second}),
 	}
-	return NewClientWithResponses(server, append(defaultOpts, opts...)...)
+	return newTypedClient(server, append(defaultOpts, opts...)...)
 }
 
 func planetManagementServerURL() (string, error) {

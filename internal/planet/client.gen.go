@@ -6,6 +6,7 @@ package planet
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -193,8 +194,8 @@ type HttpRequestDoer interface {
 	Do(req *http.Request) (*http.Response, error)
 }
 
-// Client which conforms to the OpenAPI3 specification for this service.
-type Client struct {
+// rawClient which conforms to the OpenAPI3 specification for this service.
+type rawClient struct {
 	// The endpoint of the server conforming to this interface, with scheme,
 	// https://api.deepmap.com for example. This can contain a path relative
 	// to the server, such as https://api.deepmap.com/dev-test, and all the
@@ -211,12 +212,12 @@ type Client struct {
 }
 
 // ClientOption allows setting custom parameters during construction
-type ClientOption func(*Client) error
+type ClientOption func(*rawClient) error
 
-// Creates a new Client, with reasonable defaults
-func NewClient(server string, opts ...ClientOption) (*Client, error) {
+// Creates a new rawClient, with reasonable defaults
+func newRawClient(server string, opts ...ClientOption) (*rawClient, error) {
 	// create a client with sane default values
-	client := Client{
+	client := rawClient{
 		Server: server,
 	}
 	// mutate client and add all optional params
@@ -239,7 +240,7 @@ func NewClient(server string, opts ...ClientOption) (*Client, error) {
 // WithHTTPClient allows overriding the default Doer, which is
 // automatically created using http.Client. This is useful for tests.
 func WithHTTPClient(doer HttpRequestDoer) ClientOption {
-	return func(c *Client) error {
+	return func(c *rawClient) error {
 		c.Client = doer
 		return nil
 	}
@@ -248,194 +249,99 @@ func WithHTTPClient(doer HttpRequestDoer) ClientOption {
 // WithRequestEditorFn allows setting up a callback function, which will be
 // called right before sending the request. This can be used to mutate the request.
 func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
-	return func(c *Client) error {
+	return func(c *rawClient) error {
 		c.RequestEditors = append(c.RequestEditors, fn)
 		return nil
 	}
 }
 
-// The interface specification for the client above.
-type ClientInterface interface {
-
-	// ListPlanets List planets
-	//
-	// Returns planets matching the optional composition filter.
-	//
-	// Corresponds with GET /planets (the `ListPlanets` operationId).
-	ListPlanets(ctx context.Context, params *ListPlanetsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreatePlanetWithBody Create a planet
-	//
-	// The API generates the planet ID. Null optional properties are treated as omitted.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /planets (the `CreatePlanet` operationId).
-	CreatePlanetWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreatePlanet Create a planet
-	//
-	// The API generates the planet ID. Null optional properties are treated as omitted.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /planets (the `CreatePlanet` operationId).
-	CreatePlanet(ctx context.Context, body CreatePlanetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// DeletePlanet Delete a planet
-	//
-	// Corresponds with DELETE /planets/{id} (the `DeletePlanet` operationId).
-	DeletePlanet(ctx context.Context, id PlanetId, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetPlanet Get a planet
-	//
-	// Corresponds with GET /planets/{id} (the `GetPlanet` operationId).
-	GetPlanet(ctx context.Context, id PlanetId, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ReplacePlanetWithBody Replace a planet
-	//
-	// Replaces the planet. The required measurements must be provided. Omitted optional properties and optional properties set to null are removed.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with PUT /planets/{id} (the `ReplacePlanet` operationId).
-	ReplacePlanetWithBody(ctx context.Context, id PlanetId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ReplacePlanet Replace a planet
-	//
-	// Replaces the planet. The required measurements must be provided. Omitted optional properties and optional properties set to null are removed.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with PUT /planets/{id} (the `ReplacePlanet` operationId).
-	ReplacePlanet(ctx context.Context, id PlanetId, body ReplacePlanetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-}
-
-// ListPlanets List planets
-//
-// Returns planets matching the optional composition filter.
-//
-// Corresponds with GET /planets (the `ListPlanets` operationId).
-func (c *Client) ListPlanets(ctx context.Context, params *ListPlanetsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListPlanetsRequest(c.Server, params)
+// listPlanets performs a GET /planets (the `ListPlanets` operationId) request.
+func (c *rawClient) listPlanets(ctx context.Context, params *ListPlanetsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := newListPlanetsRequest(c.Server, params)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create GET /planets request: %w", err)
 	}
 	req = req.WithContext(ctx)
 	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("apply editors to GET /planets request: %w", err)
 	}
-	return c.Client.Do(req)
+	resp, err := c.Client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("perform GET /planets request: %w", err)
+	}
+	return resp, nil
 }
 
-// CreatePlanetWithBody Create a planet
-//
-// The API generates the planet ID. Null optional properties are treated as omitted.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /planets (the `CreatePlanet` operationId).
-func (c *Client) CreatePlanetWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreatePlanetRequestWithBody(c.Server, contentType, body)
+// createPlanet performs a POST /planets (the `CreatePlanet` operationId) request.
+func (c *rawClient) createPlanet(ctx context.Context, body CreatePlanetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := newCreatePlanetRequest(c.Server, body)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create POST /planets request: %w", err)
 	}
 	req = req.WithContext(ctx)
 	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("apply editors to POST /planets request: %w", err)
 	}
-	return c.Client.Do(req)
+	resp, err := c.Client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("perform POST /planets request: %w", err)
+	}
+	return resp, nil
 }
 
-// CreatePlanet Create a planet
-//
-// The API generates the planet ID. Null optional properties are treated as omitted.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /planets (the `CreatePlanet` operationId).
-func (c *Client) CreatePlanet(ctx context.Context, body CreatePlanetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreatePlanetRequest(c.Server, body)
+// deletePlanet performs a DELETE /planets/{id} (the `DeletePlanet` operationId) request.
+func (c *rawClient) deletePlanet(ctx context.Context, id PlanetId, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := newDeletePlanetRequest(c.Server, id)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create DELETE /planets/{id} request: %w", err)
 	}
 	req = req.WithContext(ctx)
 	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("apply editors to DELETE /planets/{id} request: %w", err)
 	}
-	return c.Client.Do(req)
+	resp, err := c.Client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("perform DELETE /planets/{id} request: %w", err)
+	}
+	return resp, nil
 }
 
-// DeletePlanet Delete a planet
-//
-// Corresponds with DELETE /planets/{id} (the `DeletePlanet` operationId).
-func (c *Client) DeletePlanet(ctx context.Context, id PlanetId, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewDeletePlanetRequest(c.Server, id)
+// getPlanet performs a GET /planets/{id} (the `GetPlanet` operationId) request.
+func (c *rawClient) getPlanet(ctx context.Context, id PlanetId, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := newGetPlanetRequest(c.Server, id)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create GET /planets/{id} request: %w", err)
 	}
 	req = req.WithContext(ctx)
 	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("apply editors to GET /planets/{id} request: %w", err)
 	}
-	return c.Client.Do(req)
+	resp, err := c.Client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("perform GET /planets/{id} request: %w", err)
+	}
+	return resp, nil
 }
 
-// GetPlanet Get a planet
-//
-// Corresponds with GET /planets/{id} (the `GetPlanet` operationId).
-func (c *Client) GetPlanet(ctx context.Context, id PlanetId, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetPlanetRequest(c.Server, id)
+// replacePlanet performs a PUT /planets/{id} (the `ReplacePlanet` operationId) request.
+func (c *rawClient) replacePlanet(ctx context.Context, id PlanetId, body ReplacePlanetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := newReplacePlanetRequest(c.Server, id, body)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create PUT /planets/{id} request: %w", err)
 	}
 	req = req.WithContext(ctx)
 	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("apply editors to PUT /planets/{id} request: %w", err)
 	}
-	return c.Client.Do(req)
-}
-
-// ReplacePlanetWithBody Replace a planet
-//
-// Replaces the planet. The required measurements must be provided. Omitted optional properties and optional properties set to null are removed.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with PUT /planets/{id} (the `ReplacePlanet` operationId).
-func (c *Client) ReplacePlanetWithBody(ctx context.Context, id PlanetId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewReplacePlanetRequestWithBody(c.Server, id, contentType, body)
+	resp, err := c.Client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("perform PUT /planets/{id} request: %w", err)
 	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
+	return resp, nil
 }
 
-// ReplacePlanet Replace a planet
-//
-// Replaces the planet. The required measurements must be provided. Omitted optional properties and optional properties set to null are removed.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with PUT /planets/{id} (the `ReplacePlanet` operationId).
-func (c *Client) ReplacePlanet(ctx context.Context, id PlanetId, body ReplacePlanetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewReplacePlanetRequest(c.Server, id, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// NewListPlanetsRequest constructs an http.Request for the ListPlanets method
-func NewListPlanetsRequest(server string, params *ListPlanetsParams) (*http.Request, error) {
+// newListPlanetsRequest constructs an http.Request for the ListPlanets method
+func newListPlanetsRequest(server string, params *ListPlanetsParams) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -512,19 +418,19 @@ func NewListPlanetsRequest(server string, params *ListPlanetsParams) (*http.Requ
 	return req, nil
 }
 
-// NewCreatePlanetRequest calls the generic CreatePlanet builder with application/json body
-func NewCreatePlanetRequest(server string, body CreatePlanetJSONRequestBody) (*http.Request, error) {
+// newCreatePlanetRequest calls the generic CreatePlanet builder with application/json body
+func newCreatePlanetRequest(server string, body CreatePlanetJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewCreatePlanetRequestWithBody(server, "application/json", bodyReader)
+	return newCreatePlanetRequestWithBody(server, "application/json", bodyReader)
 }
 
-// NewCreatePlanetRequestWithBody constructs an http.Request for the CreatePlanet method, with any body, and a specified content type
-func NewCreatePlanetRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+// newCreatePlanetRequestWithBody constructs an http.Request for the CreatePlanet method, with any body, and a specified content type
+func newCreatePlanetRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -552,8 +458,8 @@ func NewCreatePlanetRequestWithBody(server string, contentType string, body io.R
 	return req, nil
 }
 
-// NewDeletePlanetRequest constructs an http.Request for the DeletePlanet method
-func NewDeletePlanetRequest(server string, id PlanetId) (*http.Request, error) {
+// newDeletePlanetRequest constructs an http.Request for the DeletePlanet method
+func newDeletePlanetRequest(server string, id PlanetId) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -586,8 +492,8 @@ func NewDeletePlanetRequest(server string, id PlanetId) (*http.Request, error) {
 	return req, nil
 }
 
-// NewGetPlanetRequest constructs an http.Request for the GetPlanet method
-func NewGetPlanetRequest(server string, id PlanetId) (*http.Request, error) {
+// newGetPlanetRequest constructs an http.Request for the GetPlanet method
+func newGetPlanetRequest(server string, id PlanetId) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -620,19 +526,19 @@ func NewGetPlanetRequest(server string, id PlanetId) (*http.Request, error) {
 	return req, nil
 }
 
-// NewReplacePlanetRequest calls the generic ReplacePlanet builder with application/json body
-func NewReplacePlanetRequest(server string, id PlanetId, body ReplacePlanetJSONRequestBody) (*http.Request, error) {
+// newReplacePlanetRequest calls the generic ReplacePlanet builder with application/json body
+func newReplacePlanetRequest(server string, id PlanetId, body ReplacePlanetJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := runtime.JSONMarshal(body)
 	if err != nil {
 		return nil, err
 	}
 	bodyReader = bytes.NewReader(buf)
-	return NewReplacePlanetRequestWithBody(server, id, "application/json", bodyReader)
+	return newReplacePlanetRequestWithBody(server, id, "application/json", bodyReader)
 }
 
-// NewReplacePlanetRequestWithBody constructs an http.Request for the ReplacePlanet method, with any body, and a specified content type
-func NewReplacePlanetRequestWithBody(server string, id PlanetId, contentType string, body io.Reader) (*http.Request, error) {
+// newReplacePlanetRequestWithBody constructs an http.Request for the ReplacePlanet method, with any body, and a specified content type
+func newReplacePlanetRequestWithBody(server string, id PlanetId, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -667,7 +573,7 @@ func NewReplacePlanetRequestWithBody(server string, id PlanetId, contentType str
 	return req, nil
 }
 
-func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
+func (c *rawClient) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
 			return err
@@ -681,24 +587,24 @@ func (c *Client) applyEditors(ctx context.Context, req *http.Request, additional
 	return nil
 }
 
-// ClientWithResponses builds on ClientInterface to offer response payloads
-type ClientWithResponses struct {
-	ClientInterface
+// typedClient which conforms to the OpenAPI3 specification for this service.
+type typedClient struct {
+	*rawClient
 }
 
-// NewClientWithResponses creates a new ClientWithResponses, which wraps
+// newTypedClient creates a new typedClient, which wraps
 // Client with return type handling
-func NewClientWithResponses(server string, opts ...ClientOption) (*ClientWithResponses, error) {
-	client, err := NewClient(server, opts...)
+func newTypedClient(server string, opts ...ClientOption) (*typedClient, error) {
+	client, err := newRawClient(server, opts...)
 	if err != nil {
 		return nil, err
 	}
-	return &ClientWithResponses{client}, nil
+	return &typedClient{client}, nil
 }
 
 // WithBaseURL overrides the baseURL.
 func WithBaseURL(baseURL string) ClientOption {
-	return func(c *Client) error {
+	return func(c *rawClient) error {
 		newBaseURL, err := url.Parse(baseURL)
 		if err != nil {
 			return err
@@ -708,67 +614,74 @@ func WithBaseURL(baseURL string) ClientOption {
 	}
 }
 
-// ClientWithResponsesInterface is the interface specification for the client with responses above.
-type ClientWithResponsesInterface interface {
+// ClientSet defines a unified interface for accessing
+// domain-specific clients. It provides a single entry point for all
+// supported domain operations.
+type ClientSet interface {
 
-	// ListPlanetsWithResponse List planets
+	// Planet returns the client for planet management operations.
+	Planet() PlanetClient
+}
+
+// PlanetClient defines the interface for planet management operations.
+type PlanetClient interface {
+
+	// ListPlanets List planets
 	//
 	// Returns planets matching the optional composition filter.
 	//
-	// Returns a wrapper object for the known response body format(s).
-	//
 	// Corresponds with GET /planets (the `ListPlanets` operationId).
-	ListPlanetsWithResponse(ctx context.Context, params *ListPlanetsParams, reqEditors ...RequestEditorFn) (*ListPlanetsResponse, error)
+	ListPlanets(ctx context.Context, params *ListPlanetsParams, reqEditors ...RequestEditorFn) (*ListPlanetsResponse, error)
 
-	// CreatePlanetWithBodyWithResponse Create a planet
+	// CreatePlanet Create a planet
 	//
 	// The API generates the planet ID. Null optional properties are treated as omitted.
 	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /planets (the `CreatePlanet` operationId).
-	CreatePlanetWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreatePlanetResponse, error)
+	CreatePlanet(ctx context.Context, body CreatePlanetJSONRequestBody, reqEditors ...RequestEditorFn) (*CreatePlanetResponse, error)
 
-	// CreatePlanetWithResponse Create a planet
-	//
-	// The API generates the planet ID. Null optional properties are treated as omitted.
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /planets (the `CreatePlanet` operationId).
-	CreatePlanetWithResponse(ctx context.Context, body CreatePlanetJSONRequestBody, reqEditors ...RequestEditorFn) (*CreatePlanetResponse, error)
-
-	// DeletePlanetWithResponse Delete a planet
-	//
-	// Returns a wrapper object for the known response body format(s).
+	// DeletePlanet Delete a planet
 	//
 	// Corresponds with DELETE /planets/{id} (the `DeletePlanet` operationId).
-	DeletePlanetWithResponse(ctx context.Context, id PlanetId, reqEditors ...RequestEditorFn) (*DeletePlanetResponse, error)
+	DeletePlanet(ctx context.Context, id PlanetId, reqEditors ...RequestEditorFn) (*DeletePlanetResponse, error)
 
-	// GetPlanetWithResponse Get a planet
-	//
-	// Returns a wrapper object for the known response body format(s).
+	// GetPlanet Get a planet
 	//
 	// Corresponds with GET /planets/{id} (the `GetPlanet` operationId).
-	GetPlanetWithResponse(ctx context.Context, id PlanetId, reqEditors ...RequestEditorFn) (*GetPlanetResponse, error)
+	GetPlanet(ctx context.Context, id PlanetId, reqEditors ...RequestEditorFn) (*GetPlanetResponse, error)
 
-	// ReplacePlanetWithBodyWithResponse Replace a planet
+	// ReplacePlanet Replace a planet
 	//
 	// Replaces the planet. The required measurements must be provided. Omitted optional properties and optional properties set to null are removed.
 	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PUT /planets/{id} (the `ReplacePlanet` operationId).
-	ReplacePlanetWithBodyWithResponse(ctx context.Context, id PlanetId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReplacePlanetResponse, error)
+	ReplacePlanet(ctx context.Context, id PlanetId, body ReplacePlanetJSONRequestBody, reqEditors ...RequestEditorFn) (*ReplacePlanetResponse, error)
+}
 
-	// ReplacePlanetWithResponse Replace a planet
-	//
-	// Replaces the planet. The required measurements must be provided. Omitted optional properties and optional properties set to null are removed.
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with PUT /planets/{id} (the `ReplacePlanet` operationId).
-	ReplacePlanetWithResponse(ctx context.Context, id PlanetId, body ReplacePlanetJSONRequestBody, reqEditors ...RequestEditorFn) (*ReplacePlanetResponse, error)
+// clientSet implements ClientSet using a shared underlying client.
+type clientSet struct {
+	client *typedClient
+}
+
+// NewClientSet creates a new ClientSet configured with the given server URL
+// and optional client options. All domain-specific clients share the same
+// underlying client instance.
+func NewClientSet(server string, opts ...ClientOption) (ClientSet, error) {
+	client, err := newTypedClient(server, opts...)
+	if err != nil {
+		return nil, err
+	}
+
+	return &clientSet{client: client}, nil
+}
+
+// Planet returns the client for planet management operations.
+func (c *clientSet) Planet() PlanetClient {
+	return c.client
 }
 
 type ListPlanetsResponse struct {
@@ -782,24 +695,68 @@ type ListPlanetsResponse struct {
 	JSON500 *InternalServerError
 }
 
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r ListPlanetsResponse) GetJSON200() *PlanetList {
-	return r.JSON200
+// GetPlanetList checks if the HTTP response status code is 200, and if so, returns the PlanetList.
+func (r ListPlanetsResponse) GetPlanetList() (*PlanetList, error) {
+	if r.JSON200 != nil {
+		return r.JSON200, nil
+	}
+	if r.HTTPResponse == nil {
+		return nil, fmt.Errorf("missing HTTP response")
+	}
+	switch r.HTTPResponse.StatusCode {
+	case 200:
+		return nil, fmt.Errorf("expected response body for status %d, but no matching response body was found", r.HTTPResponse.StatusCode)
+	default:
+		return nil, fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
+	}
 }
 
-// GetJSON400 returns the response for an HTTP 400 `application/json` response
-func (r ListPlanetsResponse) GetJSON400() *BadRequest {
-	return r.JSON400
+// GetBadRequest checks if the HTTP response status code is 400, and if so, returns the BadRequest.
+func (r ListPlanetsResponse) GetBadRequest() (*BadRequest, error) {
+	if r.JSON400 != nil {
+		return r.JSON400, nil
+	}
+	if r.HTTPResponse == nil {
+		return nil, fmt.Errorf("missing HTTP response")
+	}
+	switch r.HTTPResponse.StatusCode {
+	case 400:
+		return nil, fmt.Errorf("expected response body for status %d, but no matching response body was found", r.HTTPResponse.StatusCode)
+	default:
+		return nil, fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
+	}
 }
 
-// GetJSON500 returns the response for an HTTP 500 `application/json` response
-func (r ListPlanetsResponse) GetJSON500() *InternalServerError {
-	return r.JSON500
+// GetInternalServerError checks if the HTTP response status code is 500, and if so, returns the InternalServerError.
+func (r ListPlanetsResponse) GetInternalServerError() (*InternalServerError, error) {
+	if r.JSON500 != nil {
+		return r.JSON500, nil
+	}
+	if r.HTTPResponse == nil {
+		return nil, fmt.Errorf("missing HTTP response")
+	}
+	switch r.HTTPResponse.StatusCode {
+	case 500:
+		return nil, fmt.Errorf("expected response body for status %d, but no matching response body was found", r.HTTPResponse.StatusCode)
+	default:
+		return nil, fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
+	}
 }
 
 // GetBody returns the raw response body bytes
 func (r ListPlanetsResponse) GetBody() []byte {
 	return r.Body
+}
+
+// Error returns an error when the HTTP response does not indicate success.
+func (r ListPlanetsResponse) Error() error {
+	if r.HTTPResponse == nil {
+		return fmt.Errorf("missing HTTP response")
+	}
+	if r.HTTPResponse.StatusCode >= 200 && r.HTTPResponse.StatusCode < 300 {
+		return nil
+	}
+	return fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
 }
 
 // Status returns HTTPResponse.Status
@@ -844,24 +801,68 @@ type CreatePlanetResponse struct {
 	Headers201 *CreatePlanetResponse201Headers
 }
 
-// GetJSON201 returns the response for an HTTP 201 `application/json` response
-func (r CreatePlanetResponse) GetJSON201() *Planet {
-	return r.JSON201
+// GetPlanet checks if the HTTP response status code is 201, and if so, returns the Planet.
+func (r CreatePlanetResponse) GetPlanet() (*Planet, error) {
+	if r.JSON201 != nil {
+		return r.JSON201, nil
+	}
+	if r.HTTPResponse == nil {
+		return nil, fmt.Errorf("missing HTTP response")
+	}
+	switch r.HTTPResponse.StatusCode {
+	case 201:
+		return nil, fmt.Errorf("expected response body for status %d, but no matching response body was found", r.HTTPResponse.StatusCode)
+	default:
+		return nil, fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
+	}
 }
 
-// GetJSON400 returns the response for an HTTP 400 `application/json` response
-func (r CreatePlanetResponse) GetJSON400() *BadRequest {
-	return r.JSON400
+// GetBadRequest checks if the HTTP response status code is 400, and if so, returns the BadRequest.
+func (r CreatePlanetResponse) GetBadRequest() (*BadRequest, error) {
+	if r.JSON400 != nil {
+		return r.JSON400, nil
+	}
+	if r.HTTPResponse == nil {
+		return nil, fmt.Errorf("missing HTTP response")
+	}
+	switch r.HTTPResponse.StatusCode {
+	case 400:
+		return nil, fmt.Errorf("expected response body for status %d, but no matching response body was found", r.HTTPResponse.StatusCode)
+	default:
+		return nil, fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
+	}
 }
 
-// GetJSON500 returns the response for an HTTP 500 `application/json` response
-func (r CreatePlanetResponse) GetJSON500() *InternalServerError {
-	return r.JSON500
+// GetInternalServerError checks if the HTTP response status code is 500, and if so, returns the InternalServerError.
+func (r CreatePlanetResponse) GetInternalServerError() (*InternalServerError, error) {
+	if r.JSON500 != nil {
+		return r.JSON500, nil
+	}
+	if r.HTTPResponse == nil {
+		return nil, fmt.Errorf("missing HTTP response")
+	}
+	switch r.HTTPResponse.StatusCode {
+	case 500:
+		return nil, fmt.Errorf("expected response body for status %d, but no matching response body was found", r.HTTPResponse.StatusCode)
+	default:
+		return nil, fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
+	}
 }
 
 // GetBody returns the raw response body bytes
 func (r CreatePlanetResponse) GetBody() []byte {
 	return r.Body
+}
+
+// Error returns an error when the HTTP response does not indicate success.
+func (r CreatePlanetResponse) Error() error {
+	if r.HTTPResponse == nil {
+		return fmt.Errorf("missing HTTP response")
+	}
+	if r.HTTPResponse.StatusCode >= 200 && r.HTTPResponse.StatusCode < 300 {
+		return nil
+	}
+	return fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
 }
 
 // Status returns HTTPResponse.Status
@@ -897,19 +898,52 @@ type DeletePlanetResponse struct {
 	JSON500 *InternalServerError
 }
 
-// GetJSON404 returns the response for an HTTP 404 `application/json` response
-func (r DeletePlanetResponse) GetJSON404() *NotFound {
-	return r.JSON404
+// GetNotFound checks if the HTTP response status code is 404, and if so, returns the NotFound.
+func (r DeletePlanetResponse) GetNotFound() (*NotFound, error) {
+	if r.JSON404 != nil {
+		return r.JSON404, nil
+	}
+	if r.HTTPResponse == nil {
+		return nil, fmt.Errorf("missing HTTP response")
+	}
+	switch r.HTTPResponse.StatusCode {
+	case 404:
+		return nil, fmt.Errorf("expected response body for status %d, but no matching response body was found", r.HTTPResponse.StatusCode)
+	default:
+		return nil, fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
+	}
 }
 
-// GetJSON500 returns the response for an HTTP 500 `application/json` response
-func (r DeletePlanetResponse) GetJSON500() *InternalServerError {
-	return r.JSON500
+// GetInternalServerError checks if the HTTP response status code is 500, and if so, returns the InternalServerError.
+func (r DeletePlanetResponse) GetInternalServerError() (*InternalServerError, error) {
+	if r.JSON500 != nil {
+		return r.JSON500, nil
+	}
+	if r.HTTPResponse == nil {
+		return nil, fmt.Errorf("missing HTTP response")
+	}
+	switch r.HTTPResponse.StatusCode {
+	case 500:
+		return nil, fmt.Errorf("expected response body for status %d, but no matching response body was found", r.HTTPResponse.StatusCode)
+	default:
+		return nil, fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
+	}
 }
 
 // GetBody returns the raw response body bytes
 func (r DeletePlanetResponse) GetBody() []byte {
 	return r.Body
+}
+
+// Error returns an error when the HTTP response does not indicate success.
+func (r DeletePlanetResponse) Error() error {
+	if r.HTTPResponse == nil {
+		return fmt.Errorf("missing HTTP response")
+	}
+	if r.HTTPResponse.StatusCode >= 200 && r.HTTPResponse.StatusCode < 300 {
+		return nil
+	}
+	return fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
 }
 
 // Status returns HTTPResponse.Status
@@ -947,24 +981,68 @@ type GetPlanetResponse struct {
 	JSON500 *InternalServerError
 }
 
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r GetPlanetResponse) GetJSON200() *Planet {
-	return r.JSON200
+// GetPlanet checks if the HTTP response status code is 200, and if so, returns the Planet.
+func (r GetPlanetResponse) GetPlanet() (*Planet, error) {
+	if r.JSON200 != nil {
+		return r.JSON200, nil
+	}
+	if r.HTTPResponse == nil {
+		return nil, fmt.Errorf("missing HTTP response")
+	}
+	switch r.HTTPResponse.StatusCode {
+	case 200:
+		return nil, fmt.Errorf("expected response body for status %d, but no matching response body was found", r.HTTPResponse.StatusCode)
+	default:
+		return nil, fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
+	}
 }
 
-// GetJSON404 returns the response for an HTTP 404 `application/json` response
-func (r GetPlanetResponse) GetJSON404() *NotFound {
-	return r.JSON404
+// GetNotFound checks if the HTTP response status code is 404, and if so, returns the NotFound.
+func (r GetPlanetResponse) GetNotFound() (*NotFound, error) {
+	if r.JSON404 != nil {
+		return r.JSON404, nil
+	}
+	if r.HTTPResponse == nil {
+		return nil, fmt.Errorf("missing HTTP response")
+	}
+	switch r.HTTPResponse.StatusCode {
+	case 404:
+		return nil, fmt.Errorf("expected response body for status %d, but no matching response body was found", r.HTTPResponse.StatusCode)
+	default:
+		return nil, fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
+	}
 }
 
-// GetJSON500 returns the response for an HTTP 500 `application/json` response
-func (r GetPlanetResponse) GetJSON500() *InternalServerError {
-	return r.JSON500
+// GetInternalServerError checks if the HTTP response status code is 500, and if so, returns the InternalServerError.
+func (r GetPlanetResponse) GetInternalServerError() (*InternalServerError, error) {
+	if r.JSON500 != nil {
+		return r.JSON500, nil
+	}
+	if r.HTTPResponse == nil {
+		return nil, fmt.Errorf("missing HTTP response")
+	}
+	switch r.HTTPResponse.StatusCode {
+	case 500:
+		return nil, fmt.Errorf("expected response body for status %d, but no matching response body was found", r.HTTPResponse.StatusCode)
+	default:
+		return nil, fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
+	}
 }
 
 // GetBody returns the raw response body bytes
 func (r GetPlanetResponse) GetBody() []byte {
 	return r.Body
+}
+
+// Error returns an error when the HTTP response does not indicate success.
+func (r GetPlanetResponse) Error() error {
+	if r.HTTPResponse == nil {
+		return fmt.Errorf("missing HTTP response")
+	}
+	if r.HTTPResponse.StatusCode >= 200 && r.HTTPResponse.StatusCode < 300 {
+		return nil
+	}
+	return fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
 }
 
 // Status returns HTTPResponse.Status
@@ -1004,29 +1082,84 @@ type ReplacePlanetResponse struct {
 	JSON500 *InternalServerError
 }
 
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r ReplacePlanetResponse) GetJSON200() *Planet {
-	return r.JSON200
+// GetPlanet checks if the HTTP response status code is 200, and if so, returns the Planet.
+func (r ReplacePlanetResponse) GetPlanet() (*Planet, error) {
+	if r.JSON200 != nil {
+		return r.JSON200, nil
+	}
+	if r.HTTPResponse == nil {
+		return nil, fmt.Errorf("missing HTTP response")
+	}
+	switch r.HTTPResponse.StatusCode {
+	case 200:
+		return nil, fmt.Errorf("expected response body for status %d, but no matching response body was found", r.HTTPResponse.StatusCode)
+	default:
+		return nil, fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
+	}
 }
 
-// GetJSON400 returns the response for an HTTP 400 `application/json` response
-func (r ReplacePlanetResponse) GetJSON400() *BadRequest {
-	return r.JSON400
+// GetBadRequest checks if the HTTP response status code is 400, and if so, returns the BadRequest.
+func (r ReplacePlanetResponse) GetBadRequest() (*BadRequest, error) {
+	if r.JSON400 != nil {
+		return r.JSON400, nil
+	}
+	if r.HTTPResponse == nil {
+		return nil, fmt.Errorf("missing HTTP response")
+	}
+	switch r.HTTPResponse.StatusCode {
+	case 400:
+		return nil, fmt.Errorf("expected response body for status %d, but no matching response body was found", r.HTTPResponse.StatusCode)
+	default:
+		return nil, fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
+	}
 }
 
-// GetJSON404 returns the response for an HTTP 404 `application/json` response
-func (r ReplacePlanetResponse) GetJSON404() *NotFound {
-	return r.JSON404
+// GetNotFound checks if the HTTP response status code is 404, and if so, returns the NotFound.
+func (r ReplacePlanetResponse) GetNotFound() (*NotFound, error) {
+	if r.JSON404 != nil {
+		return r.JSON404, nil
+	}
+	if r.HTTPResponse == nil {
+		return nil, fmt.Errorf("missing HTTP response")
+	}
+	switch r.HTTPResponse.StatusCode {
+	case 404:
+		return nil, fmt.Errorf("expected response body for status %d, but no matching response body was found", r.HTTPResponse.StatusCode)
+	default:
+		return nil, fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
+	}
 }
 
-// GetJSON500 returns the response for an HTTP 500 `application/json` response
-func (r ReplacePlanetResponse) GetJSON500() *InternalServerError {
-	return r.JSON500
+// GetInternalServerError checks if the HTTP response status code is 500, and if so, returns the InternalServerError.
+func (r ReplacePlanetResponse) GetInternalServerError() (*InternalServerError, error) {
+	if r.JSON500 != nil {
+		return r.JSON500, nil
+	}
+	if r.HTTPResponse == nil {
+		return nil, fmt.Errorf("missing HTTP response")
+	}
+	switch r.HTTPResponse.StatusCode {
+	case 500:
+		return nil, fmt.Errorf("expected response body for status %d, but no matching response body was found", r.HTTPResponse.StatusCode)
+	default:
+		return nil, fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
+	}
 }
 
 // GetBody returns the raw response body bytes
 func (r ReplacePlanetResponse) GetBody() []byte {
 	return r.Body
+}
+
+// Error returns an error when the HTTP response does not indicate success.
+func (r ReplacePlanetResponse) Error() error {
+	if r.HTTPResponse == nil {
+		return fmt.Errorf("missing HTTP response")
+	}
+	if r.HTTPResponse.StatusCode >= 200 && r.HTTPResponse.StatusCode < 300 {
+		return nil
+	}
+	return fmt.Errorf("unexpected response: status %d: %s", r.HTTPResponse.StatusCode, string(r.Body))
 }
 
 // Status returns HTTPResponse.Status
@@ -1053,109 +1186,73 @@ func (r ReplacePlanetResponse) ContentType() string {
 	return ""
 }
 
-// ListPlanetsWithResponse List planets
+// ListPlanets List planets
 //
 // Returns planets matching the optional composition filter.
 //
-// Returns a wrapper object for the known response body format(s).
-//
 // Corresponds with GET /planets (the `ListPlanets` operationId).
-func (c *ClientWithResponses) ListPlanetsWithResponse(ctx context.Context, params *ListPlanetsParams, reqEditors ...RequestEditorFn) (*ListPlanetsResponse, error) {
-	rsp, err := c.ListPlanets(ctx, params, reqEditors...)
+func (c *typedClient) ListPlanets(ctx context.Context, params *ListPlanetsParams, reqEditors ...RequestEditorFn) (*ListPlanetsResponse, error) {
+	rsp, err := c.listPlanets(ctx, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseListPlanetsResponse(rsp)
+	return parseListPlanetsResponse(rsp)
 }
 
-// CreatePlanetWithBodyWithResponse Create a planet
+// CreatePlanet Create a planet
 //
 // The API generates the planet ID. Null optional properties are treated as omitted.
 //
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+// Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /planets (the `CreatePlanet` operationId).
-func (c *ClientWithResponses) CreatePlanetWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreatePlanetResponse, error) {
-	rsp, err := c.CreatePlanetWithBody(ctx, contentType, body, reqEditors...)
+func (c *typedClient) CreatePlanet(ctx context.Context, body CreatePlanetJSONRequestBody, reqEditors ...RequestEditorFn) (*CreatePlanetResponse, error) {
+	rsp, err := c.createPlanet(ctx, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseCreatePlanetResponse(rsp)
+	return parseCreatePlanetResponse(rsp)
 }
 
-// CreatePlanetWithResponse Create a planet
-//
-// The API generates the planet ID. Null optional properties are treated as omitted.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /planets (the `CreatePlanet` operationId).
-func (c *ClientWithResponses) CreatePlanetWithResponse(ctx context.Context, body CreatePlanetJSONRequestBody, reqEditors ...RequestEditorFn) (*CreatePlanetResponse, error) {
-	rsp, err := c.CreatePlanet(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreatePlanetResponse(rsp)
-}
-
-// DeletePlanetWithResponse Delete a planet
-//
-// Returns a wrapper object for the known response body format(s).
+// DeletePlanet Delete a planet
 //
 // Corresponds with DELETE /planets/{id} (the `DeletePlanet` operationId).
-func (c *ClientWithResponses) DeletePlanetWithResponse(ctx context.Context, id PlanetId, reqEditors ...RequestEditorFn) (*DeletePlanetResponse, error) {
-	rsp, err := c.DeletePlanet(ctx, id, reqEditors...)
+func (c *typedClient) DeletePlanet(ctx context.Context, id PlanetId, reqEditors ...RequestEditorFn) (*DeletePlanetResponse, error) {
+	rsp, err := c.deletePlanet(ctx, id, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseDeletePlanetResponse(rsp)
+	return parseDeletePlanetResponse(rsp)
 }
 
-// GetPlanetWithResponse Get a planet
-//
-// Returns a wrapper object for the known response body format(s).
+// GetPlanet Get a planet
 //
 // Corresponds with GET /planets/{id} (the `GetPlanet` operationId).
-func (c *ClientWithResponses) GetPlanetWithResponse(ctx context.Context, id PlanetId, reqEditors ...RequestEditorFn) (*GetPlanetResponse, error) {
-	rsp, err := c.GetPlanet(ctx, id, reqEditors...)
+func (c *typedClient) GetPlanet(ctx context.Context, id PlanetId, reqEditors ...RequestEditorFn) (*GetPlanetResponse, error) {
+	rsp, err := c.getPlanet(ctx, id, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseGetPlanetResponse(rsp)
+	return parseGetPlanetResponse(rsp)
 }
 
-// ReplacePlanetWithBodyWithResponse Replace a planet
+// ReplacePlanet Replace a planet
 //
 // Replaces the planet. The required measurements must be provided. Omitted optional properties and optional properties set to null are removed.
 //
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+// Takes a body of the `application/json` content type.
 //
 // Corresponds with PUT /planets/{id} (the `ReplacePlanet` operationId).
-func (c *ClientWithResponses) ReplacePlanetWithBodyWithResponse(ctx context.Context, id PlanetId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReplacePlanetResponse, error) {
-	rsp, err := c.ReplacePlanetWithBody(ctx, id, contentType, body, reqEditors...)
+func (c *typedClient) ReplacePlanet(ctx context.Context, id PlanetId, body ReplacePlanetJSONRequestBody, reqEditors ...RequestEditorFn) (*ReplacePlanetResponse, error) {
+	rsp, err := c.replacePlanet(ctx, id, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseReplacePlanetResponse(rsp)
+	return parseReplacePlanetResponse(rsp)
 }
 
-// ReplacePlanetWithResponse Replace a planet
-//
-// Replaces the planet. The required measurements must be provided. Omitted optional properties and optional properties set to null are removed.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /planets/{id} (the `ReplacePlanet` operationId).
-func (c *ClientWithResponses) ReplacePlanetWithResponse(ctx context.Context, id PlanetId, body ReplacePlanetJSONRequestBody, reqEditors ...RequestEditorFn) (*ReplacePlanetResponse, error) {
-	rsp, err := c.ReplacePlanet(ctx, id, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseReplacePlanetResponse(rsp)
-}
-
-// ParseListPlanetsResponse parses an HTTP response from a ListPlanetsWithResponse call
-func ParseListPlanetsResponse(rsp *http.Response) (*ListPlanetsResponse, error) {
+// ParseListPlanetsResponse parses an HTTP response from a ListPlanets call
+func parseListPlanetsResponse(rsp *http.Response) (*ListPlanetsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
@@ -1194,8 +1291,8 @@ func ParseListPlanetsResponse(rsp *http.Response) (*ListPlanetsResponse, error) 
 	return response, nil
 }
 
-// ParseCreatePlanetResponse parses an HTTP response from a CreatePlanetWithResponse call
-func ParseCreatePlanetResponse(rsp *http.Response) (*CreatePlanetResponse, error) {
+// ParseCreatePlanetResponse parses an HTTP response from a CreatePlanet call
+func parseCreatePlanetResponse(rsp *http.Response) (*CreatePlanetResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
@@ -1247,8 +1344,8 @@ func ParseCreatePlanetResponse(rsp *http.Response) (*CreatePlanetResponse, error
 	return response, nil
 }
 
-// ParseDeletePlanetResponse parses an HTTP response from a DeletePlanetWithResponse call
-func ParseDeletePlanetResponse(rsp *http.Response) (*DeletePlanetResponse, error) {
+// ParseDeletePlanetResponse parses an HTTP response from a DeletePlanet call
+func parseDeletePlanetResponse(rsp *http.Response) (*DeletePlanetResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
@@ -1283,8 +1380,8 @@ func ParseDeletePlanetResponse(rsp *http.Response) (*DeletePlanetResponse, error
 	return response, nil
 }
 
-// ParseGetPlanetResponse parses an HTTP response from a GetPlanetWithResponse call
-func ParseGetPlanetResponse(rsp *http.Response) (*GetPlanetResponse, error) {
+// ParseGetPlanetResponse parses an HTTP response from a GetPlanet call
+func parseGetPlanetResponse(rsp *http.Response) (*GetPlanetResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
@@ -1323,8 +1420,8 @@ func ParseGetPlanetResponse(rsp *http.Response) (*GetPlanetResponse, error) {
 	return response, nil
 }
 
-// ParseReplacePlanetResponse parses an HTTP response from a ReplacePlanetWithResponse call
-func ParseReplacePlanetResponse(rsp *http.Response) (*ReplacePlanetResponse, error) {
+// ParseReplacePlanetResponse parses an HTTP response from a ReplacePlanet call
+func parseReplacePlanetResponse(rsp *http.Response) (*ReplacePlanetResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {

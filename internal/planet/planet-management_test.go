@@ -43,16 +43,12 @@ func TestPlanetManagementServerURL(t *testing.T) {
 func TestNewPlanetManagementWithBaseURLOption(t *testing.T) {
 	t.Setenv("PLANET_API_URL", "")
 
-	client, err := NewPlanetManagement(WithBaseURL("https://api.example.test/custom"))
+	client, err := newPlanetManagement(WithBaseURL("https://api.example.test/custom"))
 	if err != nil {
 		t.Fatalf("NewPlanetManagement() error = %v", err)
 	}
 
-	generatedClient, ok := client.ClientInterface.(*Client)
-	if !ok {
-		t.Fatalf("client implementation = %T, want *Client", client.ClientInterface)
-	}
-	if got, want := generatedClient.Server, "https://api.example.test/custom/"; got != want {
+	if got, want := client.Server, "https://api.example.test/custom/"; got != want {
 		t.Errorf("client server = %q, want %q", got, want)
 	}
 }
